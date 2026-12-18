@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Control ESP32 – Izaje y Tentáculo</title>
+<style>
+  :root {
+    --bg: #0f172a; --panel: #1e293b; --deep: #0b1222; --text: #e2e8f0; --muted: #94a3b8;
+    --fwd: #16a34a; --rev: #2563eb; --stop: #dc2626; --warn: #f59e0b; --tent: #9333ea;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg); color: var(--text);
+    display: flex; justify-content: center; padding: 20px 14px;
+  }
+  main { width: 100%; max-width: 560px; display: grid; gap: 14px; }
+  h1 { font-size: 1.3rem; margin: 0; }
+  h2 { font-size: 1rem; margin: 0 0 10px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 1px; }
+  .panel { background: var(--panel); border-radius: 14px; padding: 14px; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .dot { width: 12px; height: 12px; border-radius: 50%; background: #64748b; display: inline-block; margin-right: 8px; }
+  .dot.on { background: var(--fwd); box-shadow: 0 0 8px var(--fwd); }
+  button {
+    font: inherit; border: 0; border-radius: 12px; cursor: pointer; color: #fff;
+    padding: 14px 8px; font-weight: 600; transition: transform .05s, opacity .2s;
+  }
+  button:active { transform: scale(.97); }
+  button:disabled { opacity: .35; cursor: not-allowed; }
+  #btnConectar { background: #475569; padding: 10px 16px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+  .big { font-size: 1.1rem; padding: 22px 8px; }
+  .b-fwd { background: var(--fwd); }
+  .b-rev { background: var(--rev); }
+  .b-stop { background: var(--stop); }
+  .b-tent { background: var(--tent); }
+  .b-gray { background: #475569; }
+  .activo { outline: 3px solid #fff; outline-offset: 2px; }
+  #btnParada { background: var(--stop); font-size: 1.4rem; padding: 22px; width: 100%; letter-spacing: 1px; }
+  .estado {
+    font-size: 1.3rem; font-weight: 700; text-align: center; padding: 10px;
+    border-radius: 10px; background: var(--deep); margin-bottom: 10px;
+  }
+  .c-FORWARD { color: var(--fwd); } .c-REVERSE { color: #60a5fa; }
+  .c-STOP, .c-PARADO { color: var(--stop); } .c-FINAL { color: var(--warn); }
+  .c-ENROLLA, .c-DESENROLLA { color: #c084fc; }
+  .sensor { background: var(--deep); border-radius: 10px; padding: 10px; }
+  .sensor .valor { font-size: 1.8rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .sensor .valor.cerca { color: var(--warn); }
+  .barra { height: 8px; background: #334155; border-radius: 4px; overflow: hidden; margin-top: 6px; position: relative; }
+  .barra > div { height: 100%; background: #38bdf8; width: 0; transition: width .2s; }
+  .barra .umbral { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--warn); }
+  .auto { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; background: var(--deep); padding: 10px; border-radius: 10px; }
+  .pill { padding: 4px 10px; border-radius: 999px; font-size: .8rem; font-weight: 700; background: #334155; }
+  .pill.on { background: var(--warn); color: #1f2937; }
+  #log {
+    height: 170px; overflow-y: auto; font-family: ui-monospace, Consolas, monospace;
+    font-size: .8rem; background: var(--deep); border-radius: 10px; padding: 10px; margin: 0;
+    white-space: pre-wrap;
+  }
+  .ev { color: var(--warn); }
+  .muted { color: var(--muted); font-size: .82rem; }
+  .aviso { background: #7c2d12; padding: 12px; border-radius: 10px; display: none; }
+  kbd { background: #334155; border-radius: 4px; padding: 1px 6px; font-size: .78rem; }
+</style>
+</head>
+<body>
+<main>
+  <div class="row">
+    <h1>Control ESP32</h1>
+    <button id="btnConectar">Conectar</button>
+  </div>
+
+  <div id="aviso" class="aviso"></div>
+
+  <div class="panel row">
+    <span><span id="dot" class="dot"></span><span id="conexion">Desconectado</span></span>
+    <span class="muted" id="dispositivo"></span>
+  </div>
+
+  <button id="btnParada" class="ctl" data-cmd="x" disabled>■ PARADA TOTAL</button>
+
+  <!-- Sensores -->
+  <div class="panel">
+    <h2>Sensores de distancia</h2>
+    <div class="grid2">
+      <div class="sensor">
+        <div class="muted">Superior (rama)</div>
+        <div class="valor" id="dSup">—</div>
+        <div class="barra"><div id="bSup"></div><span class="umbral" id="uSup"></span></div>
+      </div>
+      <div class="sensor">
+        <div class="muted">Inferior (suelo)</div>
+        <div class="valor" id="dInf">—</div>
+        <div class="barra"><div id="bInf"></div><span class="umbral" id="uInf"></span></div>
+      </div>
+    </div>
+    <div class="muted" style="margin-top:6px">Línea naranja = 20 cm. Escala de la barra: 0–100 cm.</div>
+  </div>
+
+  <!-- Izaje -->
+  <div class="panel">
+    <h2>Izaje</h2>
+    <div id="estIzaje" class="estado c-STOP">—</div>
+    <div class="grid3">
+      <button id="btnRev" class="ctl big b-rev" data-cmd="r" disabled>◀ REVERSE</button>
+      <button id="btnStop" class="ctl big b-stop" data-cmd="s" disabled>■ STOP</button>
+      <button id="btnFwd" class="ctl big b-fwd" data-cmd="f" disabled>FORWARD ▶</button>
+    </div>
+    <div class="muted" style="margin-top:8px" id="notaBajar">El sentido de bajada se detiene a 20 cm del suelo.</div>
+  </div>
+
+  <!-- Tentáculo -->
+  <div class="panel">
+    <h2>Tentáculo</h2>
+    <div id="estTent" class="estado c-PARADO">—</div>
+    <div class="grid3">
+      <button id="btnDes" class="ctl big b-tent" data-cmd="d" disabled>DESENROLLAR</button>
+      <button id="btnTStop" class="ctl big b-stop" data-cmd="t" disabled>■ STOP</button>
+      <button id="btnEnr" class="ctl big b-tent" data-cmd="e" disabled>ENROLLAR</button>
+    </div>
+    <div class="auto">
+      <div>
+        <strong>Enrollado automático</strong>
+        <div class="muted">Enrolla al detectar la rama a 20 cm</div>
+      </div>
+      <div class="row">
+        <span id="pillAuto" class="pill">OFF</span>
+        <button id="btnAuto" class="ctl b-gray" data-cmd="a" disabled>Armar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Registro -->
+  <div class="panel">
+    <div class="row" style="margin-bottom:8px">
+      <strong>Registro</strong>
+      <span class="muted"><kbd>←</kbd><kbd>→</kbd> izaje · <kbd>↑</kbd><kbd>↓</kbd> tentáculo · <kbd>Espacio</kbd> parada total</span>
+    </div>
+    <pre id="log"></pre>
+  </div>
+</main>
+
+<script>
+  // Deben coincidir con el firmware
+  const SERVICE_UUID     = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+  const CMD_CHAR_UUID    = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';
+  const ESTADO_CHAR_UUID = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
+  const NOMBRE_PREFIJO   = 'ESP32-Motor';
+  const UMBRAL_MM = 200;
+  const ESCALA_MM = 1000;
+
+  const $ = id => document.getElementById(id);
+  const btnConectar = $('btnConectar');
+  const controles = [...document.querySelectorAll('.ctl')];
+
+  let device = null, cmdChar = null;
+  let autoOn = false;
+  let enviando = Promise.resolve();
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+
+  $('uSup').style.left = $('uInf').style.left = (UMBRAL_MM / ESCALA_MM * 100) + '%';
+
+  function log(msg, clase) {
+    const t = new Date().toLocaleTimeString();
+    const el = $('log');
+    const linea = document.createElement('span');
+    if (clase) linea.className = clase;
+    linea.textContent = `[${t}] ${msg}\n`;
+    el.appendChild(linea);
+    while (el.childNodes.length > 300) el.removeChild(el.firstChild);
+    el.scrollTop = el.scrollHeight;
+  }
+
+  // ---------- Interpretar mensajes de la ESP32 ----------
+  const ETQ_IZAJE = { FORWARD: 'FORWARD ▶', REVERSE: '◀ REVERSE', STOP: 'STOP', FINAL: '⚠ FINAL DE CARRERA' };
+  const ETQ_TENT  = { ENROLLA: 'ENROLLANDO', DESENROLLA: 'DESENROLLANDO', PARADO: 'PARADO' };
+
+  function mostrarDistancia(idValor, idBarra, mm) {
+    const v = $(idValor);
+    if (mm < 0) { v.textContent = 'sin lectura'; v.classList.remove('cerca'); $(idBarra).style.width = '0'; return; }
+    if (mm >= 8190) { v.textContent = '> 120 cm'; v.classList.remove('cerca'); $(idBarra).style.width = '100%'; return; }
+    v.textContent = (mm / 10).toFixed(1) + ' cm';
+    v.classList.toggle('cerca', mm <= UMBRAL_MM);
+    $(idBarra).style.width = Math.min(100, mm / ESCALA_MM * 100) + '%';
+  }
+
+  function procesar(msg) {
+    const i = msg.indexOf(':');
+    const tipo = i > 0 ? msg.slice(0, i) : '';
+    const val = i > 0 ? msg.slice(i + 1) : msg;
+
+    switch (tipo) {
+      case 'D': {
+        const [s, f] = val.split(',').map(Number);
+        mostrarDistancia('dSup', 'bSup', s);
+        mostrarDistancia('dInf', 'bInf', f);
+        return; // no se registra (llega cada 250 ms)
+      }
+      case 'IZ':
+        $('estIzaje').textContent = ETQ_IZAJE[val] || val;
+        $('estIzaje').className = 'estado c-' + val;
+        $('btnFwd').classList.toggle('activo', val === 'FORWARD');
+        $('btnRev').classList.toggle('activo', val === 'REVERSE');
+        break;
+      case 'TE':
+        $('estTent').textContent = ETQ_TENT[val] || val;
+        $('estTent').className = 'estado c-' + val;
+        $('btnEnr').classList.toggle('activo', val === 'ENROLLA');
+        $('btnDes').classList.toggle('activo', val === 'DESENROLLA');
+        break;
+      case 'AU':
+        autoOn = val === '1';
+        $('pillAuto').textContent = autoOn ? 'ARMADO' : 'OFF';
+        $('pillAuto').classList.toggle('on', autoOn);
+        $('btnAuto').textContent = autoOn ? 'Desarmar' : 'Armar';
+        $('btnAuto').dataset.cmd = autoOn ? 'n' : 'a';
+        break;
+      case 'CFG': {
+        const bajar = val.trim();
+        $('btnFwd').textContent = bajar === 'f' ? 'FORWARD ▼ (bajar)' : 'FORWARD ▲';
+        $('btnRev').textContent = bajar === 'r' ? '◀ REVERSE ▼ (bajar)' : '◀ REVERSE ▲';
+        $('notaBajar').textContent = `Bajar = ${bajar === 'f' ? 'FORWARD' : 'REVERSE'}: se detiene a 20 cm del suelo.`;
+        return;
+      }
+      case 'EV':
+        log('⚠ ' + val, 'ev');
+        return;
+    }
+    log('ESP32 → ' + msg);
+  }
+
+  // ---------- Conexión ----------
+  function setConectado(ok) {
+    $('dot').classList.toggle('on', ok);
+    $('conexion').textContent = ok ? 'Conectado' : 'Desconectado';
+    $('dispositivo').textContent = ok && device ? device.name : '';
+    btnConectar.textContent = ok ? 'Desconectar' : 'Conectar';
+    controles.forEach(b => b.disabled = !ok);
+    if (!ok) {
+      ['estIzaje', 'estTent'].forEach(id => $(id).textContent = '—');
+      mostrarDistancia('dSup', 'bSup', -1); $('dSup').textContent = '—';
+      mostrarDistancia('dInf', 'bInf', -1); $('dInf').textContent = '—';
+    }
+  }
+
+  async function conectar() {
+    try {
+      log('Buscando dispositivos BLE...');
+      device = await navigator.bluetooth.requestDevice({
+        filters: [{ namePrefix: NOMBRE_PREFIJO }, { services: [SERVICE_UUID] }],
+        optionalServices: [SERVICE_UUID]
+      });
+      device.addEventListener('gattserverdisconnected', alDesconectar);
+
+      log(`Conectando a ${device.name}...`);
+      const server = await device.gatt.connect();
+      const service = await server.getPrimaryService(SERVICE_UUID);
+      cmdChar = await service.getCharacteristic(CMD_CHAR_UUID);
+      const estadoChar = await service.getCharacteristic(ESTADO_CHAR_UUID);
+
+      await estadoChar.startNotifications();
+      estadoChar.addEventListener('characteristicvaluechanged', e => {
+        procesar(decoder.decode(e.target.value).trim());
+      });
+
+      setConectado(true);
+      log('Conectado ✔');
+      await enviar('?');
+    } catch (err) {
+      log('Error: ' + err.message);
+      setConectado(false);
+    }
+  }
+
+  function alDesconectar() {
+    log('Dispositivo desconectado (la ESP32 detiene todo por seguridad)', 'ev');
+    cmdChar = null;
+    setConectado(false);
+  }
+
+  function enviar(cmd) {
+    if (!cmdChar) return Promise.resolve();
+    enviando = enviando.then(async () => {
+      try {
+        const data = encoder.encode(cmd);
+        if (cmdChar.properties.writeWithoutResponse && cmdChar.writeValueWithoutResponse) {
+          await cmdChar.writeValueWithoutResponse(data);
+        } else {
+          await cmdChar.writeValue(data);
+        }
+        if (cmd !== '?') log('App → ' + cmd);
+      } catch (err) {
+        log('Error al enviar: ' + err.message);
+      }
+    });
+    return enviando;
+  }
+
+  btnConectar.addEventListener('click', () => {
+    if (device && device.gatt.connected) device.gatt.disconnect(); else conectar();
+  });
+  controles.forEach(b => b.addEventListener('click', () => enviar(b.dataset.cmd)));
+
+  document.addEventListener('keydown', e => {
+    if (!cmdChar || e.repeat) return;
+    const mapa = { ArrowRight: 'f', ArrowLeft: 'r', ArrowUp: 'e', ArrowDown: 'd', ' ': 'x', Escape: 'x' };
+    if (mapa[e.key]) { enviar(mapa[e.key]); e.preventDefault(); }
+  });
+
+  // ---------- Compatibilidad ----------
+  if (!('bluetooth' in navigator)) {
+    $('aviso').style.display = 'block';
+    $('aviso').innerHTML = 'Este navegador no soporta <b>Web Bluetooth</b>. Usa Chrome o Edge y abre la página desde <code>http://localhost:8000</code>.';
+    btnConectar.disabled = true;
+  } else if (!window.isSecureContext) {
+    $('aviso').style.display = 'block';
+    $('aviso').innerHTML = 'Web Bluetooth requiere abrir la app con <code>http://localhost:8000</code> (ver README).';
+  }
+
+  setConectado(false);
+  log('Listo. Pulsa "Conectar" y elige ' + NOMBRE_PREFIJO);
+</script>
+</body>
+</html>
